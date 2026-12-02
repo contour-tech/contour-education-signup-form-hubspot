@@ -233,6 +233,13 @@ var ContourForm1Logic = function () {
     // 17 Nov 2026, public and staff mode (Josh: "ONLY REOPEN MEDPREP
     // INTERVIEWS"). "" lifts it.
     interviewOnlyIntakeYears: "2026",
+    // Exceptions to the interview-only years, each with its closing moment,
+    // comma separated: "<year>|<state>|<program>|<closes, ISO time>". Until
+    // that moment the program's subjects for that state stay pickable in that
+    // year, as before 17 Nov; from it the year is interview-only there too, by
+    // itself. QLD High School Tutoring for 2026 until the start of Week 54,
+    // Mon 14 Dec 2026 00:00 Brisbane (Josh, 2 Dec 2026). "" removes it.
+    interviewOnlyReopenUntil: "2026|QLD|Education|2026-12-14T00:00:00+10:00",
     // How the intake-year figures fill under the pointer and on the pick.
     //   "fade"        — the fill fades in, slowly (default; Amrit, 8 Sep 2026)
     //   "wipe-radial" — a circle grows out from the centre until it covers
@@ -477,8 +484,24 @@ var ContourForm1Logic = function () {
       return s.trim();
     }).indexOf(year) !== -1;
   }
+  // An interview-only year's exception (interviewOnlyReopenUntil) holds for
+  // this subject: its year, state and program match and the closing moment
+  // has not come. The clock is read at every check, so the exception ends on
+  // time without a release.
+  function interviewOnlyReopened(classification, selectedIntakeYear) {
+    var year = String(selectedIntakeYear == null ? "" : selectedIntakeYear).trim();
+    var now = Date.now();
+    return String(settingValue("interviewOnlyReopenUntil") || "").split(",").some(function (entry) {
+      var parts = entry.split("|").map(function (s) {
+        return s.trim();
+      });
+      if (parts.length !== 4) return false;
+      var closes = Date.parse(parts[3]);
+      return parts[0] === year && parts[1] === classification.state && parts[2] === classification.program && !isNaN(closes) && now < closes;
+    });
+  }
   function ucatBlockedForIntake(classification, selectedIntakeYear) {
-    if (!ignoreInterviewOnly && intakeYearInterviewOnly(selectedIntakeYear) && classification.code !== INTERVIEW_ONLY_CODE) return true;
+    if (!ignoreInterviewOnly && intakeYearInterviewOnly(selectedIntakeYear) && classification.code !== INTERVIEW_ONLY_CODE && !interviewOnlyReopened(classification, selectedIntakeYear)) return true;
     if (selectedIntakeYear !== UCAT_BLOCKED_INTAKE) return false;
     return !!classification.code && UCAT_BLOCKED_CODES.indexOf(classification.code) !== -1;
   }
