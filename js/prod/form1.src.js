@@ -49,6 +49,10 @@ var ContourForm1Logic = function () {
     studentEmail: '[name="student_email"]',
     guardianPhone: '[name="phone"]',
     studentPhone: '[name="student_phone_number"]',
+    parentFirstName: '[name="guardian_s_first_name"]',
+    parentLastName: '[name="guardian_s_last_name"]',
+    parentEmail: '[name="guardian_email"]',
+    parentPhone: '[name="guardian_phone"]',
     noProgramWaitlist: '[name="join_no_program_waitlist"]',
     referral: '[name="referral"]',
     referralCodeEntered: '[name="referral_code_entered"]',
@@ -2057,6 +2061,19 @@ var ContourForm1Logic = function () {
       { selector: FIELD_SELECTORS.emailTemp, prefix: "Guardian", visible: "Email" },
       { selector: FIELD_SELECTORS.guardianPhone, prefix: "Guardian", visible: "Phone Number" }
     ]
+  }, {
+    // The Student flow's parent rows: HubSpot dependents of "Are you a" =
+    // Student, optional (Dec 2026), so they sit in the dependent host where
+    // the student rows sit on the Guardian flow and take the same tiles.
+    id: "parent",
+    title: "Parent",
+    bottomCount: 2,
+    fields: [
+      { selector: FIELD_SELECTORS.parentFirstName, prefix: "Parent", visible: "First Name" },
+      { selector: FIELD_SELECTORS.parentLastName, prefix: "Parent", visible: "Last Name" },
+      { selector: FIELD_SELECTORS.parentEmail, prefix: "Parent", visible: "Email" },
+      { selector: FIELD_SELECTORS.parentPhone, prefix: "Parent", visible: "Mobile Number" }
+    ]
   }];
   function findLabelSpan(selector) {
     var field = q(selector);
@@ -2198,7 +2215,7 @@ var ContourForm1Logic = function () {
       // separator rule can paint behind the band and mask out under the text.
       var label = document.createElement("span");
       label.className = "contour-person-tabs__label";
-      label.textContent = headerLabel((id === "student" ? "Student" : "Guardian") + " Details");
+      label.textContent = headerLabel((id === "student" ? "Student" : id === "parent" ? "Parent" : "Guardian") + " Details");
       title.appendChild(label);
       existing.appendChild(title);
     }
@@ -2313,16 +2330,25 @@ var ContourForm1Logic = function () {
   function updatePersonStacked(guardian) {
     var studentRows = guardian ? personGroupRows(PERSON_GROUPS[0]) : [];
     var guardianRows = personGroupRows(PERSON_GROUPS[1]);
+    // The Student flow's parent rows. HubSpot renders them in the dependent
+    // host ABOVE the visitor's own rows, so the visitor's rows take the same
+    // step inside the host the Guardian flow already makes, ahead of the
+    // parent rows: the student's own details lead, the parent's follow. The
+    // parent wrappers are never moved (moving a dependent out of its host
+    // unmounts the embed).
+    var parentRows = guardian ? [] : personGroupRows(PERSON_GROUPS[2]);
+    var lowerRows = guardian ? studentRows : parentRows;
     // Mid-render (the dependent group joins the DOM a beat after the radio
     // changes): leave everything as is, the MutationObserver re-runs this.
     if (guardianRows.length === 0 || guardian && studentRows.length === 0) return;
-    positionGuardianSegment(guardian, studentRows, guardianRows);
+    positionGuardianSegment(lowerRows.length > 0, lowerRows, guardianRows);
     // The Guardian segment heads the box on the Guardian flow — the visitor's
     // own details lead, the student's follow (Amrit, 1 Sep 2026). On the
     // Student flow the visitor's fields are the only segment, and the
     // Student band keeps the top edge over them.
     ensurePersonStaticHeader("guardian", guardian ? guardianRows[0] : null, true, true);
     ensurePersonStaticHeader("student", guardian ? studentRows[0] : guardianRows[0], !guardian, !guardian);
+    ensurePersonStaticHeader("parent", parentRows.length > 0 ? parentRows[0] : null, false, false);
     clearPersonGroupHost();
     if (guardian) {
       // The student rows close the box now that they sit under the guardian
@@ -2334,10 +2360,19 @@ var ContourForm1Logic = function () {
     } else {
       clearPersonGroupClasses(PERSON_GROUPS[0]);
     }
+    if (parentRows.length > 0) {
+      applyPersonGroupRowClasses(PERSON_GROUPS[2], parentRows);
+      if (parentRows[0].parentElement && parentRows[0].parentElement.classList.contains("hs-dependent-field")) {
+        parentRows[0].parentElement.classList.add("contour-person-group-host");
+      }
+    } else {
+      clearPersonGroupClasses(PERSON_GROUPS[2]);
+    }
     // bottomCount 0 on the Guardian flow: the box does not close after the
-    // guardian rows — the Student segment continues it.
-    applyPersonGroupRowClasses(PERSON_GROUPS[1], guardianRows, guardian ? 0 : undefined);
-    setPersonTabBridge(guardian);
+    // guardian rows: the Student segment continues it. The same on the
+    // Student flow once the parent rows follow the visitor's own.
+    applyPersonGroupRowClasses(PERSON_GROUPS[1], guardianRows, lowerRows.length > 0 ? 0 : undefined);
+    setPersonTabBridge(lowerRows.length > 0, guardian ? FIELD_SELECTORS.studentFirstName : FIELD_SELECTORS.parentFirstName);
     if (guardian) {
       PERSON_GROUPS[0].fields.forEach(function (config) {
         setPersonFieldLabel(config, true);
@@ -2346,6 +2381,11 @@ var ContourForm1Logic = function () {
     PERSON_GROUPS[1].fields.forEach(function (config) {
       setPersonFieldLabel(config, true, guardian ? null : "Your");
     });
+    if (parentRows.length > 0) {
+      PERSON_GROUPS[2].fields.forEach(function (config) {
+        setPersonFieldLabel(config, true);
+      });
+    }
   }
   /* =========================================================
      PERSON GROUP TABS — the "tabs" variant
@@ -2469,7 +2509,7 @@ var ContourForm1Logic = function () {
     if (titleEl && titleEl.textContent !== titleText) titleEl.textContent = titleText;
     if (strip.nextSibling !== anchorRow) anchorRow.parentNode.insertBefore(strip, anchorRow);
   }
-  function setPersonTabBridge(on) {
+  function setPersonTabBridge(on, anchorSelector) {
     // With the Guardian tab forward, the strip (inside HubSpot's dependent
     // container) and the guardian fieldsets (top-level siblings after it)
     // must sit flush so the container reads as one box — the margins between
@@ -2478,7 +2518,7 @@ var ContourForm1Logic = function () {
       node.classList.remove("contour-person-tabbridge");
     });
     if (!on) return;
-    var field = q(FIELD_SELECTORS.studentFirstName);
+    var field = q(anchorSelector || FIELD_SELECTORS.studentFirstName);
     var wrap = field ? fieldWrapper(field) : null;
     var host = wrap ? wrap.parentElement : null;
     if (!host || !host.classList.contains("hs-dependent-field")) return;
@@ -2658,14 +2698,14 @@ var ContourForm1Logic = function () {
       // Student tab forward this container ends the box, and its native
       // 1.25rem margin left less room under the box than the Guardian tab.
       ".hs-form .hs-dependent-field.contour-person-group-host { column-gap: 0 !important; row-gap: 0 !important; margin-bottom: 30px !important; }" +
-      ".hs-form .contour-person-group-host > .hs_student_first_name.contour-person-card__row, .hs-form .contour-person-group-host > .hs_student_last_name.contour-person-card__row, .hs-form .contour-person-group-host > .hs_student_email.contour-person-card__row, .hs-form .contour-person-group-host > .hs_student_phone_number.contour-person-card__row { flex: 0 0 50% !important; box-sizing: border-box; background: transparent; margin: 0 !important; padding: 12px 24px 20px; }" +
-      ".hs-form .contour-person-group-host > .hs_student_first_name.contour-person-card__row, .hs-form .contour-person-group-host > .hs_student_email.contour-person-card__row { border-left: 1px solid " + line + "; padding-right: 12px; }" +
-      ".hs-form .contour-person-group-host > .hs_student_last_name.contour-person-card__row, .hs-form .contour-person-group-host > .hs_student_phone_number.contour-person-card__row { border-right: 1px solid " + line + "; padding-left: 12px; }" +
-      ".hs-form .contour-person-card__row--student.contour-person-card__row--bottom { border-bottom: 1px solid " + line + "; }" +
+      ".hs-form .contour-person-group-host > .hs_student_first_name.contour-person-card__row, .hs-form .contour-person-group-host > .hs_student_last_name.contour-person-card__row, .hs-form .contour-person-group-host > .hs_student_email.contour-person-card__row, .hs-form .contour-person-group-host > .hs_student_phone_number.contour-person-card__row, .hs-form .contour-person-group-host > .hs_guardian_s_first_name.contour-person-card__row, .hs-form .contour-person-group-host > .hs_guardian_s_last_name.contour-person-card__row, .hs-form .contour-person-group-host > .hs_guardian_email.contour-person-card__row, .hs-form .contour-person-group-host > .hs_guardian_phone.contour-person-card__row { flex: 0 0 50% !important; box-sizing: border-box; background: transparent; margin: 0 !important; padding: 12px 24px 20px; }" +
+      ".hs-form .contour-person-group-host > .hs_student_first_name.contour-person-card__row, .hs-form .contour-person-group-host > .hs_student_email.contour-person-card__row, .hs-form .contour-person-group-host > .hs_guardian_s_first_name.contour-person-card__row, .hs-form .contour-person-group-host > .hs_guardian_email.contour-person-card__row { border-left: 1px solid " + line + "; padding-right: 12px; }" +
+      ".hs-form .contour-person-group-host > .hs_student_last_name.contour-person-card__row, .hs-form .contour-person-group-host > .hs_student_phone_number.contour-person-card__row, .hs-form .contour-person-group-host > .hs_guardian_s_last_name.contour-person-card__row, .hs-form .contour-person-group-host > .hs_guardian_phone.contour-person-card__row { border-right: 1px solid " + line + "; padding-left: 12px; }" +
+      ".hs-form .contour-person-card__row--student.contour-person-card__row--bottom, .hs-form .contour-person-card__row--parent.contour-person-card__row--bottom { border-bottom: 1px solid " + line + "; }" +
       // padding-bottom rides on these two, not the shared rule above — the
       // 50%-tile rule outweighs the shared one and its 20px would win.
-      ".hs-form .contour-person-group-host > .hs_student_email.contour-person-card__row--bottom { border-radius: 0 0 0 16px; padding-bottom: 24px; }" +
-      ".hs-form .contour-person-group-host > .hs_student_phone_number.contour-person-card__row--bottom { border-radius: 0 0 16px 0; padding-bottom: 24px; }" +
+      ".hs-form .contour-person-group-host > .hs_student_email.contour-person-card__row--bottom, .hs-form .contour-person-group-host > .hs_guardian_email.contour-person-card__row--bottom { border-radius: 0 0 0 16px; padding-bottom: 24px; }" +
+      ".hs-form .contour-person-group-host > .hs_student_phone_number.contour-person-card__row--bottom, .hs-form .contour-person-group-host > .hs_guardian_phone.contour-person-card__row--bottom { border-radius: 0 0 16px 0; padding-bottom: 24px; }" +
       // --- guardian rows: whole top-level fieldsets ---------------------------
       // The fieldsets take the same flex geometry as the student tiles —
       // HubSpot's own form-columns-2 layout (floats, 95% inputs, field
@@ -2694,11 +2734,11 @@ var ContourForm1Logic = function () {
       " .hs-form .contour-person-tabs--static { padding: 12px 20px; }" +
       " .hs-form button.contour-person-tab { padding: 6px 14px; font-size: 13.5px; }" +
       " .hs-form .contour-person-tabs__title { display: none; }" +
-      " .hs-form .contour-person-group-host > .hs_student_first_name.contour-person-card__row, .hs-form .contour-person-group-host > .hs_student_last_name.contour-person-card__row, .hs-form .contour-person-group-host > .hs_student_email.contour-person-card__row, .hs-form .contour-person-group-host > .hs_student_phone_number.contour-person-card__row { flex: 0 0 100% !important; border-left: 1px solid " + line + "; border-right: 1px solid " + line + "; padding: 10px 20px 16px; }" +
+      " .hs-form .contour-person-group-host > .hs_student_first_name.contour-person-card__row, .hs-form .contour-person-group-host > .hs_student_last_name.contour-person-card__row, .hs-form .contour-person-group-host > .hs_student_email.contour-person-card__row, .hs-form .contour-person-group-host > .hs_student_phone_number.contour-person-card__row,  .hs-form .contour-person-group-host > .hs_guardian_s_first_name.contour-person-card__row, .hs-form .contour-person-group-host > .hs_guardian_s_last_name.contour-person-card__row, .hs-form .contour-person-group-host > .hs_guardian_email.contour-person-card__row, .hs-form .contour-person-group-host > .hs_guardian_phone.contour-person-card__row { flex: 0 0 100% !important; border-left: 1px solid " + line + "; border-right: 1px solid " + line + "; padding: 10px 20px 16px; }" +
       " .hs-form fieldset.contour-person-card__row--guardian > .hs-form-field, .hs-form fieldset.contour-person-card__row--guardian > .hs-form-field + .hs-form-field { flex: 0 0 100%; width: 100% !important; padding: 10px 20px 16px; }" +
       " .hs-form fieldset.contour-person-card__row--guardian.contour-person-card__row--bottom > .hs-form-field { padding-bottom: 16px; }" +
-      " .hs-form .contour-person-group-host > .hs_student_email.contour-person-card__row--bottom { border-bottom: none; border-radius: 0; padding-bottom: 16px; }" +
-      " .hs-form .contour-person-group-host > .hs_student_phone_number.contour-person-card__row--bottom { border-radius: 0 0 16px 16px; padding-bottom: 16px; }" +
+      " .hs-form .contour-person-group-host > .hs_student_email.contour-person-card__row--bottom,  .hs-form .contour-person-group-host > .hs_guardian_email.contour-person-card__row--bottom { border-bottom: none; border-radius: 0; padding-bottom: 16px; }" +
+      " .hs-form .contour-person-group-host > .hs_student_phone_number.contour-person-card__row--bottom,  .hs-form .contour-person-group-host > .hs_guardian_phone.contour-person-card__row--bottom { border-radius: 0 0 16px 16px; padding-bottom: 16px; }" +
       " .hs-form fieldset.contour-person-card__row--guardian.contour-person-card__row--bottom > .hs-form-field { padding-bottom: 16px; }" +
       "}";
     document.head.appendChild(style);
@@ -5097,7 +5137,7 @@ var ContourForm1Logic = function () {
   // Everything applyPrefill already knows how to put back, so the draft can
   // reuse it wholesale instead of keeping a second copy of the same wiring
   // (the phone widgets and the dependent selects especially).
-  var DRAFT_PREFILL_FIELDS = ["web_form_contact_type", "firstname", "lastname", "email_2", "phone", "student_first_name", "student_last_name", "student_email", "student_phone_number", "state_territory_country", "state", "country_dropdown", "which_year_are_you_interested_in_tutoring_for_", "year_level", "school_text", "school_code", "acara_id", "lms_school_id", "program_interest", "web_form__interested_subject", "web_form__preferred_campuses", "referral"];
+  var DRAFT_PREFILL_FIELDS = ["web_form_contact_type", "firstname", "lastname", "email_2", "phone", "student_first_name", "student_last_name", "student_email", "student_phone_number", "guardian_s_first_name", "guardian_s_last_name", "guardian_email", "guardian_phone", "state_territory_country", "state", "country_dropdown", "which_year_are_you_interested_in_tutoring_for_", "year_level", "school_text", "school_code", "acara_id", "lms_school_id", "program_interest", "web_form__interested_subject", "web_form__preferred_campuses", "referral"];
   var draftLocked = false;
   var draftUserTouched = false;
   var draftSaveTimer = null;
@@ -5828,6 +5868,20 @@ var ContourForm1Logic = function () {
         fireInputEvents(mirror);
       }
     });
+    normalizeParentPhoneForSubmit();
+  }
+  // The parent's mobile on the Student flow is a plain box with no country
+  // picker. A 9-digit number starting with 4 is an Australian mobile typed
+  // without its leading 0: it leaves as 0 plus the number, so the Learning
+  // Portal reads it as +61 rather than as a foreign number. "04...", "+61..."
+  // and anything else leave exactly as typed (Dec 2026).
+  function normalizeParentPhoneForSubmit() {
+    var input = q(FIELD_SELECTORS.parentPhone);
+    if (!input || input.type === "hidden") return;
+    var compact = (input.value || "").replace(/[\s()\-]/g, "");
+    if (!/^4\d{8}$/.test(compact)) return;
+    input.value = "0" + compact;
+    fireInputEvents(input);
   }
   function refreshDerivedFieldState() {
     labelPhoneCountryOptions();
@@ -7845,7 +7899,7 @@ var ContourForm1Logic = function () {
     // splitting them made the first card impossible to draw (Amrit, 22 Aug).
     id: "contact",
     title: "Contact Information",
-    fields: ["web_form_contact_type", "student_first_name", "student_last_name", "student_email", "student_phone_number", "firstname", "lastname", "email_2", "phone"]
+    fields: ["web_form_contact_type", "student_first_name", "student_last_name", "student_email", "student_phone_number", "guardian_s_first_name", "guardian_s_last_name", "guardian_email", "guardian_phone", "firstname", "lastname", "email_2", "phone"]
   }, {
     id: "study",
     title: "Academic Details",
@@ -8689,8 +8743,8 @@ var ContourForm1Logic = function () {
       box + " .contour-person-tabs--mid { margin-top: 26px; border-top: 0; }" +
       box + " .contour-person-group-host { margin-bottom: 0 !important; }" +
       box + " .contour-person-group-host > .contour-person-card__row { border: 0 !important; border-radius: 0 !important; }" +
-      box + " .contour-person-group-host > .hs_student_first_name.contour-person-card__row, " + box + " .contour-person-group-host > .hs_student_email.contour-person-card__row { padding: 12px 12px 18px 0 !important; }" +
-      box + " .contour-person-group-host > .hs_student_last_name.contour-person-card__row, " + box + " .contour-person-group-host > .hs_student_phone_number.contour-person-card__row { padding: 12px 0 18px 12px !important; }" +
+      box + " .contour-person-group-host > .hs_student_first_name.contour-person-card__row, " + box + " .contour-person-group-host > .hs_student_email.contour-person-card__row, " + box + " .contour-person-group-host > .hs_guardian_s_first_name.contour-person-card__row, " + box + " .contour-person-group-host > .hs_guardian_email.contour-person-card__row { padding: 12px 12px 18px 0 !important; }" +
+      box + " .contour-person-group-host > .hs_student_last_name.contour-person-card__row, " + box + " .contour-person-group-host > .hs_student_phone_number.contour-person-card__row, " + box + " .contour-person-group-host > .hs_guardian_s_last_name.contour-person-card__row, " + box + " .contour-person-group-host > .hs_guardian_phone.contour-person-card__row { padding: 12px 0 18px 12px !important; }" +
       box + " fieldset.contour-person-card__row--guardian, " + box + " fieldset.contour-person-card__row--guardian.contour-person-card__row--bottom { border: 0 !important; border-radius: 0 !important; margin-bottom: 0 !important; }" +
       box + " fieldset.contour-person-card__row--guardian > .hs-form-field { padding: 12px 12px 18px 0 !important; }" +
       box + " fieldset.contour-person-card__row--guardian > .hs-form-field + .hs-form-field { padding: 12px 0 18px 12px !important; }" +
@@ -8709,7 +8763,7 @@ var ContourForm1Logic = function () {
       // reported on a phone (Amrit, 3 Sep 2026). Repeating the four chains is
       // the same shape as the guardian reset on the line below, which is why
       // that variant was never affected.
-      " " + box + " .contour-person-group-host > .hs_student_first_name.contour-person-card__row, " + box + " .contour-person-group-host > .hs_student_last_name.contour-person-card__row, " + box + " .contour-person-group-host > .hs_student_email.contour-person-card__row, " + box + " .contour-person-group-host > .hs_student_phone_number.contour-person-card__row { padding: 10px 0 14px !important; }" +
+      " " + box + " .contour-person-group-host > .hs_student_first_name.contour-person-card__row, " + box + " .contour-person-group-host > .hs_student_last_name.contour-person-card__row, " + box + " .contour-person-group-host > .hs_student_email.contour-person-card__row, " + box + " .contour-person-group-host > .hs_student_phone_number.contour-person-card__row, " + box + " .contour-person-group-host > .hs_guardian_s_first_name.contour-person-card__row, " + box + " .contour-person-group-host > .hs_guardian_s_last_name.contour-person-card__row, " + box + " .contour-person-group-host > .hs_guardian_email.contour-person-card__row, " + box + " .contour-person-group-host > .hs_guardian_phone.contour-person-card__row { padding: 10px 0 14px !important; }" +
       " " + box + " fieldset.contour-person-card__row--guardian > .hs-form-field, " + box + " fieldset.contour-person-card__row--guardian > .hs-form-field + .hs-form-field { padding: 10px 0 14px !important; }" +
       "}" +
       // "Preferred Campuses" under the "Preferred Campus" band and "Program
@@ -10304,6 +10358,30 @@ var ContourForm1Logic = function () {
       kind: "phone",
       message: "Please enter a valid phone number.",
       errorClass: "contour-phone-error"
+    },
+    {
+      selector: FIELD_SELECTORS.parentFirstName,
+      kind: "name",
+      message: NAME_MESSAGE,
+      errorClass: "contour-parent-firstname-error"
+    },
+    {
+      selector: FIELD_SELECTORS.parentLastName,
+      kind: "name",
+      message: NAME_MESSAGE,
+      errorClass: "contour-parent-lastname-error"
+    },
+    {
+      selector: FIELD_SELECTORS.parentEmail,
+      kind: "email",
+      message: "Please enter a valid email address.",
+      errorClass: "contour-parent-email-error"
+    },
+    {
+      selector: FIELD_SELECTORS.parentPhone,
+      kind: "phone",
+      message: "Please enter a valid phone number.",
+      errorClass: "contour-parent-phone-error"
     }
   ];
   var CONTACT_FORMAT_BOUND_ATTR = "data-contour-format-check";
@@ -10689,16 +10767,23 @@ var ContourForm1Logic = function () {
   var EMAIL_PAIR_BOUND_ATTR = "data-contour-email-pair-check";
   var emailPairSubmitGateBound = false;
   var emailPairContactTypeBound = false;
+  // On the Student flow the pair is the visitor's own address (email_2) and
+  // the parent's: "guardian" below is then the visitor, "student" the parent
+  // box, which is where the message renders.
+  var PARENT_PAIR_ERROR_CLASS = "contour-parent-email-same-error";
+  var PARENT_PAIR_MESSAGE = "The parent email must be different from your email.";
   function emailPairInputs() {
+    var guardianFlow = isGuardianContactType();
     var guardian = q(FIELD_SELECTORS.emailTemp);
-    var student = q(FIELD_SELECTORS.studentEmail);
+    var student = q(guardianFlow ? FIELD_SELECTORS.studentEmail : FIELD_SELECTORS.parentEmail);
     if (!guardian || !student) return null;
     var wrap = fieldWrapper(student);
     if (wrap && !isFieldWrapVisible(wrap)) return null;
-    return { guardian: guardian, student: student };
+    return { guardian: guardian, student: student,
+      errorClass: guardianFlow ? EMAIL_PAIR_ERROR_CLASS : PARENT_PAIR_ERROR_CLASS,
+      message: guardianFlow ? EMAIL_PAIR_MESSAGE : PARENT_PAIR_MESSAGE };
   }
   function emailPairIsValid() {
-    if (!isGuardianContactType()) return true;
     var pair = emailPairInputs();
     if (!pair) return true;
     var guardian = (pair.guardian.value || "").trim().toLowerCase();
@@ -10710,12 +10795,12 @@ var ContourForm1Logic = function () {
   function updateEmailPairError(showWhenInvalid) {
     var pair = emailPairInputs();
     if (!pair) return;
-    ensureContourError(pair.student, EMAIL_PAIR_ERROR_CLASS, EMAIL_PAIR_MESSAGE);
+    ensureContourError(pair.student, pair.errorClass, pair.message);
     if (emailPairIsValid()) {
-      clearContourError(pair.student, EMAIL_PAIR_ERROR_CLASS);
+      clearContourError(pair.student, pair.errorClass);
       return;
     }
-    if (showWhenInvalid) showContourError(pair.student, EMAIL_PAIR_ERROR_CLASS);
+    if (showWhenInvalid) showContourError(pair.student, pair.errorClass);
   }
   function enforceGuardianStudentEmailValidation() {
     if (!emailPairContactTypeBound) {
@@ -10728,7 +10813,7 @@ var ContourForm1Logic = function () {
     }
     var pair = emailPairInputs();
     if (!pair) return;
-    ensureContourError(pair.student, EMAIL_PAIR_ERROR_CLASS, EMAIL_PAIR_MESSAGE);
+    ensureContourError(pair.student, pair.errorClass, pair.message);
     // Either box can be the one that creates the clash, so both are watched,
     // and the message always renders under Student Email — the field the
     // person filling the form is meant to change.
