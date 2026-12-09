@@ -301,9 +301,11 @@ var ContourForm1Logic = function () {
     // comma separated: "<year>|<state>|<program>|<closes, ISO time>". Until
     // that moment the program's subjects for that state stay pickable in that
     // year, as before 17 Nov; from it the year is interview-only there too, by
-    // itself. QLD High School Tutoring for 2026 until the start of Week 54,
-    // Mon 14 Dec 2026 00:00 Brisbane (Josh, 2 Dec 2026). "" removes it.
-    interviewOnlyReopenUntil: "2026|QLD|Education|2026-12-14T00:00:00+10:00",
+    // itself. QLD High School Tutoring for 2026 until midday on the last day
+    // of QLD's second-last week, Sun 13 Dec 2026 12:00 Brisbane (02:00 UTC;
+    // Brisbane has no daylight saving, so +10:00) (Wassim and Josh, 9 Dec
+    // 2026). "" removes it.
+    interviewOnlyReopenUntil: "2026|QLD|Education|2026-12-13T12:00:00+10:00",
     // How the intake-year figures fill under the pointer and on the pick.
     //   "fade"        — the fill fades in, slowly (default; Amrit, 8 Sep 2026)
     //   "wipe-radial" — a circle grows out from the centre until it covers
