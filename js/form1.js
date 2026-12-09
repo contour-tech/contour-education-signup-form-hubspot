@@ -235,6 +235,10 @@ var ContourForm1Logic = function () {
     // whether the address can take mail: real domain, live mail server, not
     // a throwaway inbox. See EMAIL DELIVERABILITY CHECK (Amrit, 5 Sep 2026).
     emailDeliverabilityCheck: true,
+    // A quiet note under the student's own email box, and a one line nudge
+    // when the address looks like a school one; never blocks. See SCHOOL
+    // EMAIL NOTE (Molly Maslen's ask, Josh 9 Dec 2026).
+    schoolEmailNote: true,
     // Checks the STUDENT's email box against HubSpot as it is left, and acts
     // on what comes back: an address already held by a student is offered the
     // link that continues that signup, and one held by a parent or guardian is
@@ -11446,6 +11450,229 @@ var ContourForm1Logic = function () {
     node.appendChild(button);
     node.appendChild(document.createTextNode("?"));
   }
+  /* =========================================================
+     SCHOOL EMAIL NOTE (Molly Maslen's ask, Josh 9 Dec 2026)
+     -----------------------------------------------------------
+     Students who sign up on a school address lose the Learning Portal:
+     school mail filters open the one time sign in link before the student
+     does, so it shows as expired, and the address closes when they leave
+     school. In our own contacts on 9 Dec: 9.1% of students were on a school
+     address, they hard bounce 4x as often (4.25% vs 1.06%), 1,497 Portal
+     accounts sat on one, and 45 tech ticket messages named it as the cause.
+
+     So the student's own email box carries a quiet note, and an address that
+     looks like a school one gets a one line nudge with two text actions, in
+     the typo hint's voice. It NEVER blocks: about one in eleven real sign ups
+     use a school address, and some families have no other. Only the
+     student's box: "Your Email" on the Student path, "Student Email" on the
+     Guardian path. A parent's work address is none of our business.
+
+     The rules are patterns, not a list of schools: edu and ac domains, the
+     state systems, student subdomains, and the few school domains with no
+     edu in them that turned up in our own students (3yg README). A wrong
+     guess costs a glance, never a sign up. */
+  var SCHOOL_EMAIL_SUFFIX = /(^|\.)(edu(\.[a-z]{2})?|ac\.[a-z]{2}|school\.nz|sch\.[a-z]{2}|k12\.[a-z]{2}\.us)$/;
+  var SCHOOL_EMAIL_SYSTEMS = ["education.vic.gov.au", "education.nsw.gov.au", "det.nsw.edu.au", "eq.edu.au", "education.qld.gov.au",
+    "education.wa.edu.au", "schools.sa.edu.au", "ed.act.edu.au", "education.tas.gov.au", "ntschools.net", "education.nt.gov.au"];
+  var SCHOOL_EMAIL_LABEL = /^(students?|stu|std|learners?|pupils?)$/;
+  var SCHOOL_EMAIL_DOMAINS = ["haileybury.com.au", "brisbanegrammar.com", "churchie.com.au", "carey.com.au", "amitystudent.com"];
+  function isSchoolEmail(value) {
+    value = String(value || "").trim().toLowerCase();
+    var at = value.lastIndexOf("@");
+    if (at < 1) return false;
+    var domain = value.slice(at + 1);
+    if (!domain || domain.indexOf(".") === -1) return false;
+    if (SCHOOL_EMAIL_SUFFIX.test(domain)) return true;
+    for (var i = 0; i < SCHOOL_EMAIL_SYSTEMS.length; i++) {
+      var system = SCHOOL_EMAIL_SYSTEMS[i];
+      if (domain === system || domain.slice(-(system.length + 1)) === "." + system) return true;
+    }
+    if (SCHOOL_EMAIL_DOMAINS.indexOf(domain) !== -1) return true;
+    var labels = domain.split(".");
+    for (var j = 0; j < labels.length - 2; j++) {
+      if (SCHOOL_EMAIL_LABEL.test(labels[j])) return true;
+    }
+    return false;
+  }
+  var SCHOOL_NOTE_CLASS = "contour-email-note";
+  var SCHOOL_WARN_CLASS = "contour-school-warn";
+  var SCHOOL_KEPT_CLASS = "contour-school-kept";
+  var SCHOOL_EMAIL_WORDS = {
+    note: "Use a personal email (like Gmail or Outlook), not a school one, so you never lose access to the Learning Portal.",
+    warn: "This looks like a school email. It may block sign in links.",
+    change: "Use a personal email",
+    keep: "Keep this email",
+    kept: "We will use this email. Our team can update it for you later."
+  };
+  // The answer to "keep it" lives here, by field name, because HubSpot
+  // re-renders its fields and anything stored on the node would go with it.
+  var schoolEmailKept = {};
+  var schoolEmailListening = false;
+  function schoolEmailSelector() {
+    return isGuardianContactType() ? FIELD_SELECTORS.studentEmail : FIELD_SELECTORS.emailTemp;
+  }
+  function schoolEmailTarget(input) {
+    if (!input || input.type === "hidden" || input.readOnly || input.disabled) return false;
+    // A pre-filled box is locked to the record: nothing to nudge about.
+    if (input.classList && input.classList.contains("contour-prefill-locked")) return false;
+    var current = q(schoolEmailSelector());
+    return !!current && current === input;
+  }
+  function injectSchoolEmailStyles() {
+    if (document.getElementById("contour-school-email-styles")) return;
+    var style = document.createElement("style");
+    style.id = "contour-school-email-styles";
+    var f = ".hs-form ";
+    // The typo hint's own voice (see .contour-email-suggest): unboxed 13px
+    // text, the way forward as a bold navy underlined text button, the other
+    // choice quieter in the hint grey. No box, no icon, no new colour: a box
+    // and a badge read as a pasted-in widget (Josh, 9 Dec).
+    style.textContent = "" +
+      f + "." + SCHOOL_NOTE_CLASS + " { margin: 6px 0 0; font-size: 13px; font-weight: 400; line-height: 1.5; color: #6b7280; }" +
+      f + "." + SCHOOL_WARN_CLASS + ", " + f + "." + SCHOOL_KEPT_CLASS + " { margin: 6px 0 8px; font-size: 13px; line-height: 1.5; }" +
+      // The line itself in the form's own error red, so it is not missed; the
+      // two actions keep the typo hint's navy and grey (Josh 9 Dec 12:13).
+      f + "." + SCHOOL_WARN_CLASS + " { color: #C8102E; }" +
+      f + "." + SCHOOL_WARN_CLASS + "__text { margin: 0; font-weight: 500; }" +
+      f + "." + SCHOOL_WARN_CLASS + "__actions { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 16px; margin-top: 2px; }" +
+      f + "." + SCHOOL_WARN_CLASS + "__change, " + f + "." + SCHOOL_WARN_CLASS + "__keep { appearance: none; -webkit-appearance: none; border: 0; background: none; padding: 4px 0; margin: 0; font: inherit; text-align: left; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }" +
+      f + "." + SCHOOL_WARN_CLASS + "__change { font-weight: 700; color: #0C3166; }" +
+      f + "." + SCHOOL_WARN_CLASS + "__change:hover { color: #007AFF; }" +
+      f + "." + SCHOOL_WARN_CLASS + "__keep { font-weight: 400; color: #6b7280; }" +
+      f + "." + SCHOOL_WARN_CLASS + "__keep:hover { color: #0C3166; }" +
+      f + "." + SCHOOL_WARN_CLASS + "__change:focus-visible, " + f + "." + SCHOOL_WARN_CLASS + "__keep:focus-visible { outline: 2px solid #007AFF; outline-offset: 2px; border-radius: 2px; }" +
+      f + "." + SCHOOL_KEPT_CLASS + " { font-weight: 400; color: #6b7280; }";
+    document.head.appendChild(style);
+  }
+  function schoolEmailParts(wrap) {
+    return {
+      note: wrap.querySelector("." + SCHOOL_NOTE_CLASS),
+      shown: wrap.querySelector("." + SCHOOL_WARN_CLASS + ", ." + SCHOOL_KEPT_CLASS)
+    };
+  }
+  function clearSchoolEmailWarning(wrap) {
+    if (!wrap) return;
+    var parts = schoolEmailParts(wrap);
+    if (parts.shown && parts.shown.parentNode) parts.shown.parentNode.removeChild(parts.shown);
+    if (parts.note && parts.note.style.display) parts.note.style.display = "";
+  }
+  function removeSchoolEmailNote(input) {
+    var wrap = fieldWrapper(input);
+    if (!wrap) return;
+    clearSchoolEmailWarning(wrap);
+    var note = wrap.querySelector("." + SCHOOL_NOTE_CLASS);
+    if (note && note.parentNode) note.parentNode.removeChild(note);
+  }
+  function ensureSchoolEmailNote(input) {
+    var wrap = fieldWrapper(input);
+    if (!wrap) return null;
+    var note = wrap.querySelector("." + SCHOOL_NOTE_CLASS);
+    if (note) return note;
+    var box = wrap.querySelector(".input");
+    if (!box || !box.parentNode) return null;
+    note = document.createElement("div");
+    note.className = "hs-field-desc " + SCHOOL_NOTE_CLASS;
+    note.id = (input.id || input.name) + "-school-note";
+    note.textContent = SCHOOL_EMAIL_WORDS.note;
+    box.parentNode.insertBefore(note, box.nextSibling);
+    var described = (input.getAttribute("aria-describedby") || "").split(" ").filter(Boolean);
+    if (described.indexOf(note.id) === -1) input.setAttribute("aria-describedby", described.concat(note.id).join(" "));
+    return note;
+  }
+  // Shown on the way out of the box, like the typo hint; left alone when the
+  // right state is already up, so a tap on its buttons is never lost to a
+  // rebuild underneath it.
+  function refreshSchoolEmailWarning(input) {
+    if (!featureEnabled("schoolEmailNote") || !schoolEmailTarget(input)) return;
+    var wrap = fieldWrapper(input);
+    var note = ensureSchoolEmailNote(input);
+    if (!wrap || !note) return;
+    var value = String(input.value || "").trim().toLowerCase();
+    if (!isSchoolEmail(value)) {
+      clearSchoolEmailWarning(wrap);
+      return;
+    }
+    var kept = schoolEmailKept[input.name] === value;
+    var shown = schoolEmailParts(wrap).shown;
+    if (shown && shown.getAttribute("data-contour-for") === value && (shown.className.indexOf(SCHOOL_KEPT_CLASS) !== -1) === kept) return;
+    clearSchoolEmailWarning(wrap);
+    note.style.display = "none";
+    var node = document.createElement("div");
+    node.setAttribute("data-contour-for", value);
+    node.setAttribute("data-contour-name", input.name);
+    if (kept) {
+      node.className = SCHOOL_KEPT_CLASS;
+      node.textContent = SCHOOL_EMAIL_WORDS.kept;
+    } else {
+      node.className = SCHOOL_WARN_CLASS;
+      node.setAttribute("role", "status");
+      var text = document.createElement("div");
+      text.className = SCHOOL_WARN_CLASS + "__text";
+      text.textContent = SCHOOL_EMAIL_WORDS.warn;
+      var actions = document.createElement("div");
+      actions.className = SCHOOL_WARN_CLASS + "__actions";
+      [["change", SCHOOL_EMAIL_WORDS.change], ["keep", SCHOOL_EMAIL_WORDS.keep]].forEach(function (pair) {
+        var button = document.createElement("button");
+        button.type = "button";
+        button.className = SCHOOL_WARN_CLASS + "__" + pair[0];
+        button.textContent = pair[1];
+        actions.appendChild(button);
+      });
+      node.appendChild(text);
+      node.appendChild(actions);
+    }
+    note.parentNode.insertBefore(node, note.nextSibling);
+  }
+  function listenForSchoolEmails() {
+    if (schoolEmailListening) return;
+    schoolEmailListening = true;
+    // On the document, not the node: HubSpot swaps the input out whenever
+    // its own validation fires, and a listener on the old one would go deaf.
+    document.addEventListener("focusout", function (event) {
+      var input = event.target;
+      if (input && input.tagName === "INPUT" && schoolEmailTarget(input)) refreshSchoolEmailWarning(input);
+    }, true);
+    document.addEventListener("input", function (event) {
+      var input = event.target;
+      // Typing only ever takes the nudge away; it comes back on the way out.
+      if (input && input.tagName === "INPUT" && schoolEmailTarget(input) && !isSchoolEmail(input.value)) clearSchoolEmailWarning(fieldWrapper(input));
+    }, true);
+    document.addEventListener("click", function (event) {
+      var button = event.target && event.target.closest ? event.target.closest("." + SCHOOL_WARN_CLASS + "__change, ." + SCHOOL_WARN_CLASS + "__keep") : null;
+      if (!button) return;
+      var holder = button.closest("." + SCHOOL_WARN_CLASS);
+      var input = holder ? q('[name="' + holder.getAttribute("data-contour-name") + '"]') : null;
+      if (!input) return;
+      event.preventDefault();
+      if (button.className.indexOf("__keep") !== -1) {
+        schoolEmailKept[input.name] = String(input.value || "").trim().toLowerCase();
+        refreshSchoolEmailWarning(input);
+        return;
+      }
+      input.value = "";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+      clearSchoolEmailWarning(fieldWrapper(input));
+      try {
+        input.focus();
+      } catch (err) { }
+    }, true);
+  }
+  // From the form observer: puts the note on whichever box is the student's
+  // right now and takes it off the other, so switching Student and Guardian
+  // never leaves it under a parent's address. Idempotent: no write when the
+  // note is already where it belongs.
+  function enforceSchoolEmailNote() {
+    if (!featureEnabled("schoolEmailNote")) return;
+    injectSchoolEmailStyles();
+    listenForSchoolEmails();
+    [FIELD_SELECTORS.emailTemp, FIELD_SELECTORS.studentEmail].forEach(function (selector) {
+      var input = q(selector);
+      if (!input) return;
+      if (schoolEmailTarget(input)) ensureSchoolEmailNote(input);
+      else if (fieldWrapper(input) && fieldWrapper(input).querySelector("." + SCHOOL_NOTE_CLASS)) removeSchoolEmailNote(input);
+    });
+  }
   // allowShow is false until the person has left the field at least once, so a
   // box they have not reached yet is never marked wrong.
   function refreshContactFormatError(config, input, allowShow) {
@@ -11539,6 +11766,7 @@ var ContourForm1Logic = function () {
       // unlocked nodes. The binder no-ops on anything already locked.
       enforcePrefilledFieldLock();
       enforceEmailDeliverabilityValidation();
+      enforceSchoolEmailNote();
       enforceStudentEmailRecognition();
       // enforceDuplicateEmailValidation(); // parked — see DUPLICATE EMAIL GUARD
       refreshAllContactFormatErrors();
